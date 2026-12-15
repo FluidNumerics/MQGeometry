@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "MQGeometry"
+version = "1.0.0+fn1"
+description = "Multi-layer quasi-geostrophic solver on non-rectangular geometries, with the mqgeometry-run driver"
+readme = "README.md"
+license = {file = "LICENSE"}
+requires-python = ">=3.9"
+dependencies = ["torch>=2.0", "numpy", "jsonschema>=4"]
+
+[project.optional-dependencies]
+plots = ["matplotlib"]
+test = ["pytest"]
+
+[project.scripts]
+mqgeometry-run = "MQGeometry.run:main"
+
+[tool.setuptools]
+packages = ["MQGeometry"]
+
+[tool.setuptools.package-data]
+MQGeometry = ["schema/*.json"]

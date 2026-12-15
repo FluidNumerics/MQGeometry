@@ -1,2 +1,5 @@
 __pycache__/**
 run_outputs/**
+.venv/
+*.egg-info/
+build/

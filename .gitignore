@@ -3,3 +3,5 @@ run_outputs/**
 .venv/
 *.egg-info/
 build/
+__pycache__/
+.pytest_cache/

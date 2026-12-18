@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/FluidNumerics/MQGeometry/MQGeometry/schema/mqgeometry-run-1.schema.json",
+  "title": "mqgeometry-run/1 config",
+  "description": "The config of one mqgeometry-run: a wind-driven multi-layer QG run on a flat-bottomed basin drawn as one polygon. Units are SI.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "grid", "basin", "layers", "physics", "wind", "time"],
+  "properties": {
+    "format": {"const": "mqgeometry-run/1"},
+    "grid": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nx", "ny", "Lx", "Ly"],
+      "properties": {
+        "nx": {"type": "integer", "minimum": 16, "maximum": 2048, "description": "cells along x"},
+        "ny": {"type": "integer", "minimum": 16, "maximum": 2048, "description": "cells along y"},
+        "Lx": {"type": "number", "exclusiveMinimum": 0, "description": "box width (m); the basin lies in [0, Lx] x [0, Ly]"},
+        "Ly": {"type": "number", "exclusiveMinimum": 0, "description": "box height (m)"}
+      }
+    },
+    "basin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["outer"],
+      "properties": {
+        "outer": {
+          "description": "the coastline: one closed polygon, [x, y] in metres inside the box; the last point may repeat the first. Ocean is inside. Islands are not supported.",
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 20000,
+          "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}
+        }
+      }
+    },
+    "layers": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["H", "rho"],
+      "properties": {
+        "H": {"type": "array", "minItems": 1, "maxItems": 8, "items": {"type": "number", "exclusiveMinimum": 0},
+              "description": "layer thicknesses (m), top first; the flat bottom is at the sum"},
+        "rho": {"type": "array", "minItems": 1, "maxItems": 8, "items": {"type": "number", "exclusiveMinimum": 0},
+                "description": "layer densities (kg/m^3), top first, strictly increasing downward"}
+      }
+    },
+    "rho0": {"type": "number", "exclusiveMinimum": 0, "description": "reference density (kg/m^3); default the top layer's"},
+    "g": {"type": "number", "exclusiveMinimum": 0, "default": 9.81},
+    "physics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["f0", "beta", "bottom_drag_s"],
+      "properties": {
+        "f0": {"type": "number", "description": "Coriolis parameter at mid-basin (1/s); nonzero"},
+        "beta": {"type": "number", "description": "df/dy (1/(m s))"},
+        "bottom_drag_s": {"type": "number", "minimum": 0, "description": "linear drag on the bottom layer's relative vorticity (1/s)"},
+        "side_wall_drag_s": {"type": "number", "minimum": 0, "default": 0, "description": "linear drag on relative vorticity in the cells next to the coast (1/s)"}
+      }
+    },
+    "wind": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["profile", "tau0_Pa"],
+      "properties": {
+        "profile": {"enum": ["double_gyre", "single_gyre", "none"],
+                    "description": "zonal stress tau_x(y): double_gyre tau0 cos(2 pi y/Ly), single_gyre -tau0 cos(pi y/Ly)"},
+        "tau0_Pa": {"type": "number", "minimum": 0, "description": "wind stress amplitude (N/m^2)"}
+      }
+    },
+    "time": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["t_end_s", "frame_every_s"],
+      "properties": {
+        "t_end_s": {"type": "number", "exclusiveMinimum": 0},
+        "dt_s": {"type": ["number", "null"], "exclusiveMinimum": 0,
+                 "description": "time step; null: cfl * min(dx, dy) / (2 u), u the fastest current the inputs imply (run.speed_estimate), capped by beta's basin-scale Rossby wave and one day"},
+        "cfl": {"type": "number", "exclusiveMinimum": 0, "maximum": 1.5, "default": 0.5,
+                "description": "target for the cfl diagnostic (u dt/dx + v dt/dy) at the estimated speed"},
+        "u_ref": {"type": "number", "exclusiveMinimum": 0, "description": "use this speed (m/s) instead of the estimate"},
+        "frame_every_s": {"type": "number", "exclusiveMinimum": 0, "description": "model time between field snapshots"},
+        "diag_every_s": {"type": "number", "exclusiveMinimum": 0, "description": "model time between diagnostics rows; default frame_every_s / 4"},
+        "checkpoint_every_wall_s": {"type": "number", "exclusiveMinimum": 0, "default": 60,
+                                    "description": "wall time between checkpoints (for resuming after preemption)"}
+      }
+    },
+    "init": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "noise_psi": {"type": "number", "minimum": 0, "default": 0, "description": "amplitude (m^2/s) of random streamfunction added to rest"},
+        "seed": {"type": "integer", "default": 0}
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "field_px": {"type": "integer", "minimum": 16, "maximum": 2048, "default": 256,
+                     "description": "long side of the snapshot grid (every n-th cell)"}
+      }
+    },
+    "compile": {"enum": ["auto", "on", "off"], "default": "auto",
+                "description": "torch.compile: auto tries it and runs eagerly if it fails"},
+    "device": {"enum": ["auto", "cpu", "cuda"], "default": "auto"},
+    "output_dir": {"type": "string", "description": "where the run writes; set by the caller"}
+  }
+}

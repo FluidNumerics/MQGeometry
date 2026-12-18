@@ -85,12 +85,14 @@ class QGFV:
                 self.div_flux_args = ()
 
         # precompile torch functions if torch >= 2.0
-        comp =  torch.__version__[0] == '2'
+        # param['compile'] = False runs eagerly, e.g. where Triton cannot build
+        # kernels for the GPU (mqgeometry-run falls back to it on a failure).
+        comp = torch.__version__[0] == '2' and param.get('compile', True)
         self.grad_perp = torch.compile(grad_perp) if comp else grad_perp
         self.interp_TP = torch.compile(interp_TP) if comp else interp_TP
         self.laplacian_h = torch.compile(laplacian_h) if comp else laplacian_h
         self.div_flux = torch.compile(div_flux) if comp else div_flux
-        if not comp:
+        if torch.__version__[0] != '2':
             print('Need torch >= 2.0 to use torch.compile, current version '
                  f'{torch.__version__}, the solver will be slower! ')
 

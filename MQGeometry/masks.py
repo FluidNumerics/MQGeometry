@@ -115,7 +115,7 @@ if __name__ == "__main__":
     a.scatter(psi_xmin+mask_psi_ids[:,0], psi_ymin+mask_psi_ids[:,1],
               s=s, marker='s', label='$\\psi$', color='black')
     a.scatter(psi_xmin+1+masks.psi_irrbound_xids,psi_ymin+1+masks.psi_irrbound_yids,
-              s=s, marker='o', label='$\mathcal{I}$', color='purple')
+              s=s, marker='o', label=r'$\mathcal{I}$', color='purple')
 
     u_xmin, u_ymin = -.5, 0
     mask_u_ids = torch.argwhere(masks.u_distbound1.squeeze())

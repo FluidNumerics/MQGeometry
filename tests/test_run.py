@@ -66,9 +66,65 @@ def test_hash_ignores_output_settings(tmp_path):
     assert R.config_hash(a) != R.config_hash(dict(a, wind={"profile": "none", "tau0_Pa": 0}))
 
 
+def gyre(n=256, side=3000e3, tau0=0.08, beta=1.75e-11, profile="double_gyre", H=(1000.0, 3000.0), **time):
+    """A square basin, as mode 8 sends it by default."""
+    return {"grid": {"nx": n, "ny": n, "Lx": side, "Ly": side},
+            "basin": {"outer": [[0, 0], [side, 0], [side, side], [0, side]]},
+            "layers": {"H": list(H), "rho": [1025.0, 1027.0][:len(H)]},
+            "physics": {"f0": 9.4e-5, "beta": beta, "bottom_drag_s": 1e-7},
+            "wind": {"profile": profile, "tau0_Pa": tau0},
+            "time": {"t_end_s": 5 * 365 * 86400.0, "frame_every_s": 15 * 86400.0, **time}}
+
+
+def test_speed_estimate_is_the_sverdrup_transport_in_a_grid_wide_boundary_current():
+    u, basis = R.speed_estimate(gyre())
+    transport = (0.08 / 1025) * 2 * math.pi / 3000e3 * 3000e3 / 1.75e-11  # max |curl| * width / beta
+    assert basis["transport_sv"] == pytest.approx(transport / 1e6, rel=0.01)
+    assert u == pytest.approx(transport / (1000.0 * 2 * 3000e3 / 256), rel=0.01)
+    # MQGeometry reached 1.09 m/s on this setup (with a cape) after five model years on oram.
+    assert 1.09 < u < 1.5
+
+
+@pytest.mark.parametrize("change, factor", [
+    (dict(tau0=0.16), 2.0),  # twice the wind, twice the transport
+    (dict(n=512), 2.0),  # half the cell, half the boundary current's width
+    (dict(beta=3.5e-11), 0.5),  # more beta, less transport
+    (dict(H=(500.0, 3500.0)), 2.0),  # a thinner top layer carries it faster
+    (dict(profile="single_gyre"), 0.5),  # half the curl
+])
+def test_speed_estimate_follows_the_inputs(change, factor):
+    assert R.speed_estimate(gyre(**change))[0] == pytest.approx(factor * R.speed_estimate(gyre())[0], rel=0.02)
+
+
+def test_speed_estimate_without_wind_or_beta():
+    assert R.speed_estimate(gyre(profile="none"))[0] == R.U_FLOOR
+    u, basis = R.speed_estimate(gyre(beta=0.0))
+    assert u == pytest.approx(0.08 / 1025 / (4000.0 * 1e-7)) and "drag" in basis["rule"]
+    assert R.speed_estimate(gyre(tau0=2.0, H=(50.0, 50.0)))[0] == R.U_CAP
+
+
 def test_automatic_time_step():
-    cfg = {"grid": {"nx": 100, "ny": 50, "Lx": 2000e3, "Ly": 2000e3}, "time": {"cfl": 0.5, "u_ref": 2.0}}
-    assert R.time_step(cfg) == pytest.approx(0.5 * 20e3 / 2.0)
+    b = R.time_step_basis(gyre())
+    dx = 3000e3 / 256
+    # CFL 0.5 on the cfl diagnostic (u dt/dx + v dt/dy) at the estimated speed
+    assert b["dt_s"] == pytest.approx(0.5 * dx / (2 * b["speed_m_s"]), rel=1e-3)
+    assert b["limit"] == "advection" and b["cfl_estimate"] == pytest.approx(0.5, abs=1e-3)
+    assert R.time_step(gyre(cfl=0.25)) == pytest.approx(b["dt_s"] / 2)
+    assert R.time_step(gyre(u_ref=2.0)) == pytest.approx(0.5 * dx / 4.0)
+
+
+def test_time_step_caps():
+    # a weak wind on a huge coarse grid: the basin-scale Rossby wave, then one day
+    rossby = R.time_step_basis(gyre(n=64, side=10000e3, tau0=0.001))
+    assert rossby["limit"] == "Rossby waves"
+    assert rossby["dt_s"] == pytest.approx(2 * math.pi / (1.75e-11 * 10000e3))
+    assert R.time_step_basis(gyre(n=64, profile="none", beta=0.0))["limit"] == "one day"
+
+
+def test_a_given_time_step_is_used_and_its_cfl_reported():
+    b = R.time_step_basis(gyre(dt_s=10000.0))
+    assert b["dt_s"] == 10000.0 and b["limit"] == "given"
+    assert b["cfl_estimate"] == pytest.approx(2 * b["speed_m_s"] * 10000.0 / (3000e3 / 256), rel=1e-3)
 
 
 # -- basin --------------------------------------------------------------------------------------------------------
@@ -133,6 +189,17 @@ def test_check_ok(tmp_path):
     assert r["steps"] == 40 and r["dt_s"] == 5000.0 and r["boundary_points"] > 0
     assert r["rossby_radii_m"][0] > r["rossby_radii_m"][1]
     assert r["wall_estimate_s"] > 0
+    assert r["time_step"]["limit"] == "given" and r["time_step"]["speed_m_s"] > 0
+    assert not any("CFL" in w for w in r["warnings"])
+
+
+def test_check_warns_when_a_given_time_step_outruns_the_estimate(tmp_path):
+    cfg = config(tmp_path)
+    cfg["time"].update(dt_s=1e5, t_end_s=40 * 1e5, frame_every_s=4e5)
+    R.main(["--check", "--config", str(write(tmp_path, cfg)), "--report", str(tmp_path / "check.json")])
+    r = json.loads((tmp_path / "check.json").read_text())
+    assert r["time_step"]["cfl_estimate"] > R.MAX_CFL
+    assert any("CFL" in w and "estimated" in w for w in r["warnings"])
 
 
 def test_check_refuses_a_run_over_max_wall(tmp_path):

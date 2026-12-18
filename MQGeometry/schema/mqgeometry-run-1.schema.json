@@ -74,9 +74,10 @@
       "properties": {
         "t_end_s": {"type": "number", "exclusiveMinimum": 0},
         "dt_s": {"type": ["number", "null"], "exclusiveMinimum": 0,
-                 "description": "time step; null: cfl * min(dx, dy) / u_ref"},
-        "cfl": {"type": "number", "exclusiveMinimum": 0, "maximum": 1.5, "default": 0.5},
-        "u_ref": {"type": "number", "exclusiveMinimum": 0, "default": 2.0, "description": "the speed (m/s) the automatic dt is sized for"},
+                 "description": "time step; null: cfl * min(dx, dy) / (2 u), u the fastest current the inputs imply (run.speed_estimate), capped by beta's basin-scale Rossby wave and one day"},
+        "cfl": {"type": "number", "exclusiveMinimum": 0, "maximum": 1.5, "default": 0.5,
+                "description": "target for the cfl diagnostic (u dt/dx + v dt/dy) at the estimated speed"},
+        "u_ref": {"type": "number", "exclusiveMinimum": 0, "description": "use this speed (m/s) instead of the estimate"},
         "frame_every_s": {"type": "number", "exclusiveMinimum": 0, "description": "model time between field snapshots"},
         "diag_every_s": {"type": "number", "exclusiveMinimum": 0, "description": "model time between diagnostics rows; default frame_every_s / 4"},
         "checkpoint_every_wall_s": {"type": "number", "exclusiveMinimum": 0, "default": 60,

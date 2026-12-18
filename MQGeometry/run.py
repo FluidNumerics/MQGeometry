@@ -108,12 +108,78 @@ def reduced_gravities(cfg):
     return [g] + [g * (b - a) / rho0 for a, b in zip(rho, rho[1:])]
 
 
-def time_step(cfg):
+# The automatic time step is sized for the fastest current the inputs imply (``speed_estimate``).
+BOUNDARY_CELLS = 2  # the narrowest a western boundary current gets on the grid (WENO's implicit dissipation)
+U_FLOOR = 0.05  # m/s: no wind still leaves the initial noise and the spin-up to resolve
+U_CAP = 5.0  # m/s: beyond any wind-driven current; keeps a degenerate input from asking for dt -> 0
+MAX_DT_S = 86400.0
+
+
+def speed_estimate(cfg):
+    """The fastest current (m/s) the run should reach, from its inputs, with how it was reached.
+
+    With beta: the Sverdrup transport, max over latitudes of |curl(tau) / rho0| * (ocean width) / |beta|, must
+    return northward or southward in a western boundary current. With no explicit lateral viscosity here the
+    current is as narrow as the grid allows, BOUNDARY_CELLS cells, and it is carried by the top layer, which
+    the wind forces: U = transport / (H_top * BOUNDARY_CELLS * dx). On the default double gyre (3000 km,
+    0.08 Pa, H_top 1000 m) that is 1.2 m/s at 256 cells; MQGeometry reached 1.09 m/s there after five years.
+    Without beta there is no Sverdrup balance: the wind is balanced by bottom drag on the whole column,
+    U = (tau0 / rho0) / (H_total * drag). ``time.u_ref`` overrides the estimate. Clamped to [U_FLOOR, U_CAP].
+    """
+    g, t, w = cfg["grid"], cfg["time"], cfg["wind"]
+    dx, dy = g["Lx"] / g["nx"], g["Ly"] / g["ny"]
+    H = cfg["layers"]["H"]
+    beta, drag = cfg["physics"]["beta"], cfg["physics"].get("bottom_drag_s", 0.0)
+    rho0 = cfg.get("rho0", cfg["layers"]["rho"][0])
+    if t.get("u_ref"):
+        return float(t["u_ref"]), {"rule": "time.u_ref"}
+    basis = {}
+    if w["profile"] == "none" or w["tau0_Pa"] == 0:
+        u, basis["rule"] = 0.0, "no wind"
+    elif beta:
+        mask = rasterize(cfg["basin"]["outer"], g["nx"], g["ny"], g["Lx"], g["Ly"])
+        curl = wind_curl(cfg, 1, g["ny"]).reshape(-1).numpy()  # curl(tau) / rho0 per row of cells (y)
+        width = mask.sum(axis=0) * dx  # ocean width of each row
+        transport = float(np.max(np.abs(curl) * width)) / abs(beta)
+        delta = BOUNDARY_CELLS * min(dx, dy)
+        u = transport / (H[0] * delta)
+        basis.update(rule="Sverdrup transport in a grid-wide western boundary current",
+                     transport_sv=round(transport / 1e6, 2), boundary_width_m=round(delta, 1))
+    elif drag:
+        u = (w["tau0_Pa"] / rho0) / (sum(H) * drag)
+        basis["rule"] = "wind against bottom drag (no beta)"
+    else:
+        u, basis["rule"] = U_CAP, "no beta and no drag: nothing bounds the flow"
+    return min(max(u, U_FLOOR), U_CAP), basis
+
+
+def time_step_basis(cfg):
+    """The time step and why: ``dt_s`` if given, else CFL ``time.cfl`` (0.5) for the estimated speed in both
+    directions at once (the ``cfl`` diagnostic is u dt/dx + v dt/dy), capped so beta's fastest (basin-scale,
+    barotropic) Rossby wave and a model day stay resolved. ``cfl_estimate`` is what the diagnostic should
+    reach at the estimated speed."""
     g, t = cfg["grid"], cfg["time"]
-    if t.get("dt_s"):
-        return float(t["dt_s"])
     dx = min(g["Lx"] / g["nx"], g["Ly"] / g["ny"])
-    return t.get("cfl", 0.5) * dx / t.get("u_ref", 2.0)
+    u, basis = speed_estimate(cfg)
+    basis["speed_m_s"] = round(u, 3)
+    if t.get("dt_s"):
+        dt, basis["limit"] = float(t["dt_s"]), "given"
+    else:
+        dt, basis["limit"] = t.get("cfl", 0.5) * dx / (2 * u), "advection"
+        beta = abs(cfg["physics"]["beta"])
+        if beta:
+            omega = beta * max(g["Lx"], g["Ly"]) / (2 * math.pi)
+            if 1 / omega < dt:
+                dt, basis["limit"] = 1 / omega, "Rossby waves"
+        if MAX_DT_S < dt:
+            dt, basis["limit"] = MAX_DT_S, "one day"
+    basis["dt_s"] = dt
+    basis["cfl_estimate"] = round(2 * u * dt / dx, 3)
+    return basis
+
+
+def time_step(cfg):
+    return time_step_basis(cfg)["dt_s"]
 
 
 def every(interval_s, dt):
@@ -483,7 +549,12 @@ def check(config_path, report_path, max_wall_s, log):
 
     stage("config")
     cfg = load_config(config_path)
-    dt = time_step(cfg)
+    basis = time_step_basis(cfg)
+    dt = basis["dt_s"]
+    report["time_step"] = basis
+    if basis["cfl_estimate"] > MAX_CFL:
+        report["warnings"].append(f"dt {dt:.0f} s reaches CFL {basis['cfl_estimate']:.2f} at the estimated "
+                                  f"{basis['speed_m_s']:.2f} m/s; the run stops if the CFL passes {MAX_CFL}")
     n_steps = max(1, int(math.ceil(cfg["time"]["t_end_s"] / dt)))
     g = cfg["grid"]
     report.update(dt_s=dt, steps=n_steps, nx=g["nx"], ny=g["ny"], layers=len(cfg["layers"]["H"]),
